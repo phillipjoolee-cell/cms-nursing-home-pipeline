@@ -15,27 +15,29 @@ One row per facility (CCN) per snapshot month. Why snapshots: CMS releases new d
 ## Status
 - Done: ingest.py pages through the Provider Info API, saves each page as raw JSON, and checks rows pulled against the API's own count (14,686 rows, match).
 - Done: Python environment managed with uv (dependencies locked in uv.lock).
-- Done: Postgres 18 running in Docker with a named volume, so data survives container restarts. Connected with pgcli.
-- Done: load_postgres.py loads page 0 (500 facilities x 102 columns) into Postgres table `provider_info_raw` and checks the row count against the JSON (500 = 500). Reruns are safe.
-- Next: load all pages (14,686 rows), then move from `replace` to an upsert on (CCN, snapshot_month).
+- Done: Postgres running in Docker (container `cms-postgres`) with a named volume, so data survives container restarts. Connected with pgcli.
+- Done: load_postgres.py loads all 30 raw pages (14,686 facilities x 102 columns) into Postgres table `provider_info_raw`, with two checks: row count (DataFrame = database, 14,686 = 14,686) and duplicates (distinct CCN = total rows, 14,686 = 14,686). Reruns are safe.
+- Next: move from `replace` to an upsert on (CCN, snapshot_month), and make the duplicate check use (CCN, snapshot_month) once the table holds more than one month.
 
 ## load_postgres.py
-Loads the first page of CMS Provider Info data (`data/raw/page_0.json`) into a Postgres table, `provider_info_raw`.
-- Checks the JSON is a dict and counts the rows in `results` (500 on page 0), so I'm not guessing the shape.
-- Turns `results` into a pandas DataFrame and prints the shape and columns (500 x 102).
+Loads every raw page of CMS Provider Info data (`data/raw/page_*.json`, 30 files) into a Postgres table, `provider_info_raw`.
+- Finds every page file with `glob`, turns each page's `results` into a pandas DataFrame, and combines them into one DataFrame with `pd.concat` (14,686 x 102).
 - Uses a SQLAlchemy engine so pandas can talk to Postgres.
-- Writes with `if_exists="replace"`: each run drops the old table and rewrites it, so reruns don't create duplicate rows. That's safe for one snapshot. Multiple months will need an upsert on (CCN, snapshot_month).
-- Counts rows in `provider_info_raw` and compares them to the JSON count. A mismatch prints a warning.
+- Writes once with `if_exists="replace"`, outside the loop. Nothing is written until every page is read, so a crash halfway leaves the table untouched, and a rerun always ends with the same rows. Writing page by page with `append` would duplicate pages on a rerun. Multiple months will need an upsert on (CCN, snapshot_month).
+- Check 1, row count: counts rows in `provider_info_raw` (`SELECT COUNT(*)`) and compares them to the DataFrame. Catches rows lost between pandas and Postgres.
+- Check 2, duplicates: compares distinct CCNs to total rows. The grain is one row per facility per snapshot, so any gap means a facility shows up twice.
 
 ## Run it
 ```
 uv sync
 uv run python ingest.py
-docker run -it --rm -e POSTGRES_USER=root -e POSTGRES_PASSWORD=root -e POSTGRES_DB=ny_taxi \
-  -v ny_taxi_postgres_data:/var/lib/postgresql -p 5433:5432 postgres:18
-# in a second terminal, once Postgres is ready:
+# first time: create the Postgres container (runs in the background)
+docker run -d --name cms-postgres -e POSTGRES_USER=root -e POSTGRES_PASSWORD=root -e POSTGRES_DB=ny_taxi \
+  -p 5433:5432 -v cms_pgdata:/var/lib/postgresql/data postgres:16
+# after that: docker start cms-postgres
 uv run python load_postgres.py
 ```
+No `--rm`: that flag deletes the container when it stops, which is what left port 5433 empty once.
 Port 5433 on the host because a local Postgres already uses 5432.
 
 `zoomcamp/` holds course practice (Dockerfile + toy pipeline), separate from the CMS code.
