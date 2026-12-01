@@ -13,6 +13,14 @@ for file in files:
     df = pd.DataFrame(json_data["results"])
     page_list.append(df)
 df = pd.concat(page_list, ignore_index=True)
+
+df["snapshot_month"] = pd.to_datetime(df["processing_date"])
+
+if df["snapshot_month"].unique().size > 1:
+    raise ValueError(f"Error: Multiple processing dates found in the DataFrame: {df['snapshot_month'].unique()}.")
+elif df["snapshot_month"].unique().size == 0:
+    raise ValueError("Error: No processing date found in the DataFrame.")
+
 print(df.shape, df.columns)
 df.to_sql("provider_info_raw", engine, if_exists="replace", index=False)
 count = pd.read_sql("SELECT COUNT(*) FROM provider_info_raw", engine)
