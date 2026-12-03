@@ -2,7 +2,7 @@ from glob import glob
 import json
 import pandas as pd
 from pandas import DataFrame
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 engine = create_engine("postgresql://root:root@localhost:5433/ny_taxi")
 
@@ -35,3 +35,21 @@ if cound_distinct.iloc[0, 0] == len(df):
     print(f"Distinct cms_certification_number_ccn count: {cound_distinct.iloc[0, 0]}.")
 else:
     print(f"Distinct count mismatch: DataFrame has {len(df['cms_certification_number_ccn'].unique())} distinct cms_certification_number_ccn, but the database has {cound_distinct.iloc[0, 0]} distinct cms_certification_number_ccn.")
+
+
+set_clause = []
+for i in df.columns:
+    if i == "snapshot_month" or i == "cms_certification_number_ccn":
+        continue
+    set_clause.append(f"{i} = EXCLUDED.{i}")
+set_clause_str = ", ".join(set_clause)
+
+sql = f"""
+INSERT INTO provider_info
+SELECT * FROM provider_info_raw
+ON CONFLICT (cms_certification_number_ccn, snapshot_month)
+DO UPDATE SET {set_clause_str};
+"""
+with engine.begin() as conn:
+    conn.execute(text(sql))
+print("Upsert done.")
