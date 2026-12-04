@@ -53,3 +53,7 @@ DO UPDATE SET {set_clause_str};
 with engine.begin() as conn:
     conn.execute(text(sql))
 print("Upsert done.")
+
+with open(f'data/raw/page_{0}.json', 'r') as f:
+    data = json.load(f)
+print(f'API Count: {data["count"]}')
